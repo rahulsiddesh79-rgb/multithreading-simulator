@@ -1,0 +1,1373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multi-Threaded Architecture Visualizer</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes pulse-glow {
+      0%, 100% { opacity: 0.3; transform: scale(1); }
+      50% { opacity: 0.8; transform: scale(1.05); }
+    }
+    @keyframes flow-right {
+      0% { transform: translateX(-10px); opacity: 0; }
+      50% { opacity: 1; }
+      100% { transform: translateX(10px); opacity: 0; }
+    }
+    .animate-pulse-glow { animation: pulse-glow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    .animate-flow-right { animation: flow-right 1s linear infinite; }
+    /* Custom scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen antialiased flex flex-col selection:bg-indigo-500 selection:text-white">
+
+  <!-- TOP HEADER -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/20 ring-1 ring-white/20">
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-base font-bold tracking-tight text-white">THREADSYNC</h1>
+          <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-semibold">CONCURRENCY LAB</span>
+        </div>
+        <p class="text-xs text-slate-400">Producer-Consumer Architecture • Bounded Queue • Mutex Locks • Poison Pill Pattern</p>
+      </div>
+    </div>
+
+    <!-- Presets & Mode Selector -->
+    <div class="flex items-center flex-wrap gap-2.5">
+      <!-- Engine Mode Indicator / Switcher -->
+      <div class="flex items-center bg-slate-800/90 border border-slate-700/80 rounded-lg p-0.5 text-xs">
+        <button id="mode-backend-btn" onclick="setEngineMode('backend')" class="px-2.5 py-1 rounded font-medium transition-all text-slate-400 hover:text-white flex items-center gap-1.5">
+          <span id="backend-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          Python Backend (SSE)
+        </button>
+        <button id="mode-browser-btn" onclick="setEngineMode('browser')" class="px-2.5 py-1 rounded font-medium transition-all bg-indigo-600 text-white shadow-sm flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          Browser Engine
+        </button>
+      </div>
+
+      <!-- Quick Presets -->
+      <select id="preset-select" onchange="applyPreset(this.value)" class="bg-slate-800 border border-slate-700 text-xs rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+        <option value="" disabled selected>⚡ Choose Preset Scenario...</option>
+        <option value="default">Default Balanced (3 Sources, 2 Workers, Queue 5)</option>
+        <option value="backpressure">Producer Backpressure (Fast Sources, Queue Full)</option>
+        <option value="starvation">Worker Starvation (Slow Sources, 6 Workers)</option>
+        <option value="high_concurrency">High Concurrency (6 Sources, 6 Workers, Queue 8)</option>
+      </select>
+
+      <!-- Action Buttons -->
+      <button id="btn-run" onclick="toggleSimulation()" class="bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-medium text-xs px-4 py-1.5 rounded-lg shadow-lg shadow-emerald-900/30 flex items-center gap-1.5 transition-all">
+        <svg id="run-icon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+        <span id="run-btn-label">Run Simulation</span>
+      </button>
+
+      <button onclick="resetSystemState()" class="bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-medium text-xs px-3 py-1.5 rounded-lg border border-slate-700 transition-all flex items-center gap-1">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+        Reset
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN CONTAINER -->
+  <main class="flex-1 p-6 space-y-5 max-w-[1700px] w-full mx-auto">
+
+    <!-- KPI / SLA METRICS BAR -->
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      
+      <!-- Card 1: Throughput -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 relative overflow-hidden group hover:border-slate-700 transition">
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+          <span class="flex items-center gap-1.5 font-medium">
+            <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            Throughput (items/sec)
+          </span>
+          <span id="badge-throughput" class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-400 border border-slate-700">TARGET: 10.0</span>
+        </div>
+        <div class="flex items-baseline justify-between mt-1">
+          <div class="text-2xl font-bold font-mono tracking-tight text-white" id="metric-throughput">0.00 <span class="text-xs font-normal text-slate-400 font-sans">items/s</span></div>
+          <div id="status-throughput" class="text-xs font-bold px-2 py-0.5 rounded bg-slate-800/80 text-slate-400">PENDING</div>
+        </div>
+        <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+          <div id="bar-throughput" class="bg-cyan-500 h-full w-0 transition-all duration-300"></div>
+        </div>
+      </div>
+
+      <!-- Card 2: Average Latency -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 relative overflow-hidden group hover:border-slate-700 transition">
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+          <span class="flex items-center gap-1.5 font-medium">
+            <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            Avg End-to-End Latency
+          </span>
+          <span id="badge-latency" class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-400 border border-slate-700">TARGET: &lt; 500 ms</span>
+        </div>
+        <div class="flex items-baseline justify-between mt-1">
+          <div class="text-2xl font-bold font-mono tracking-tight text-white" id="metric-latency">0.0 <span class="text-xs font-normal text-slate-400 font-sans">ms</span></div>
+          <div id="status-latency" class="text-xs font-bold px-2 py-0.5 rounded bg-slate-800/80 text-slate-400">PENDING</div>
+        </div>
+        <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+          <div id="bar-latency" class="bg-indigo-500 h-full w-0 transition-all duration-300"></div>
+        </div>
+      </div>
+
+      <!-- Card 3: Data Integrity -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 relative overflow-hidden group hover:border-slate-700 transition">
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+          <span class="flex items-center gap-1.5 font-medium">
+            <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+            Data Integrity Verification
+          </span>
+          <span id="badge-processed-count" class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-300">0 / 15 ITEMS</span>
+        </div>
+        <div class="flex items-baseline justify-between mt-1">
+          <div class="text-2xl font-bold font-mono tracking-tight text-white" id="metric-integrity">100% <span class="text-xs font-normal text-slate-400 font-sans">valid math (x²)</span></div>
+          <div id="status-integrity" class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">PASS</div>
+        </div>
+        <div class="flex items-center justify-between text-[11px] text-slate-400 mt-3 font-mono">
+          <span>Errors: <strong id="metric-errors" class="text-slate-200">0</strong></span>
+          <span id="metric-runtime">Elapsed: 0.00s</span>
+        </div>
+      </div>
+
+      <!-- Card 4: Queue Buffer Utilization & Backpressure -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 relative overflow-hidden group hover:border-slate-700 transition">
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+          <span class="flex items-center gap-1.5 font-medium">
+            <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+            Bounded Queue Load
+          </span>
+          <span id="badge-qsize" class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-amber-400 border border-amber-500/20">0 / 5 SLOTS</span>
+        </div>
+        <div class="flex items-baseline justify-between mt-1">
+          <div class="text-2xl font-bold font-mono tracking-tight text-white" id="metric-queue-pct">0% <span class="text-xs font-normal text-slate-400 font-sans">capacity</span></div>
+          <div id="status-backpressure" class="text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400">NORMAL</div>
+        </div>
+        <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+          <div id="bar-queue-fill" class="bg-amber-500 h-full w-0 transition-all duration-200"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONFIGURATION & PARAMETERS ACCORDION -->
+    <details id="config-panel" class="bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden group transition">
+      <summary class="px-5 py-3 text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center justify-between cursor-pointer select-none hover:bg-slate-800/50">
+        <span class="flex items-center gap-2">
+          <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          System Tuning & Thread Parameters
+        </span>
+        <span class="text-[11px] text-slate-500 font-normal">Click to expand / adjust variables</span>
+      </summary>
+      
+      <div class="p-5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 text-xs bg-slate-950/40">
+        <!-- Sources -->
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-slate-300 font-medium">
+            <label for="input-sources">Number of Data Sources (Producers)</label>
+            <span id="label-sources" class="font-mono text-indigo-400 font-bold">3</span>
+          </div>
+          <input type="range" id="input-sources" min="1" max="8" value="3" oninput="updateConfigReadouts()" class="w-full accent-indigo-500 bg-slate-800 rounded h-1.5">
+          <p class="text-[10px] text-slate-500">Each source thread runs concurrently.</p>
+        </div>
+
+        <!-- Items Per Source -->
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-slate-300 font-medium">
+            <label for="input-items">Items per Source</label>
+            <span id="label-items" class="font-mono text-indigo-400 font-bold">5</span>
+          </div>
+          <input type="range" id="input-items" min="1" max="15" value="5" oninput="updateConfigReadouts()" class="w-full accent-indigo-500 bg-slate-800 rounded h-1.5">
+          <p class="text-[10px] text-slate-500">Total workload = Sources × Items.</p>
+        </div>
+
+        <!-- Workers -->
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-slate-300 font-medium">
+            <label for="input-workers">Worker Threads (Consumers)</label>
+            <span id="label-workers" class="font-mono text-indigo-400 font-bold">2</span>
+          </div>
+          <input type="range" id="input-workers" min="1" max="8" value="2" oninput="updateConfigReadouts()" class="w-full accent-indigo-500 bg-slate-800 rounded h-1.5">
+          <p class="text-[10px] text-slate-500">Consumer threads pulling from queue.</p>
+        </div>
+
+        <!-- Queue Size -->
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-slate-300 font-medium">
+            <label for="input-queue">Queue Buffer Maxsize</label>
+            <span id="label-queue" class="font-mono text-amber-400 font-bold">5</span>
+          </div>
+          <input type="range" id="input-queue" min="1" max="15" value="5" oninput="updateConfigReadouts()" class="w-full accent-amber-500 bg-slate-800 rounded h-1.5">
+          <p class="text-[10px] text-slate-500">Bounded buffer capacity before blocking.</p>
+        </div>
+
+        <!-- Processing Delay -->
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-slate-300 font-medium">
+            <label for="input-delay">Worker I/O Delay (seconds)</label>
+            <span id="label-delay" class="font-mono text-indigo-400 font-bold">0.10s</span>
+          </div>
+          <input type="range" id="input-delay" min="0.01" max="0.5" step="0.01" value="0.10" oninput="updateConfigReadouts()" class="w-full accent-indigo-500 bg-slate-800 rounded h-1.5">
+          <p class="text-[10px] text-slate-500">Simulates heavy calculation / I/O latency.</p>
+        </div>
+
+        <!-- Source Intervals Input -->
+        <div class="space-y-1.5">
+          <label class="block text-slate-300 font-medium" for="input-intervals">Source Intervals (comma separated)</label>
+          <input type="text" id="input-intervals" value="0.05, 0.08, 0.10" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1 text-slate-200 font-mono text-xs focus:ring-1 focus:ring-indigo-500">
+          <p class="text-[10px] text-slate-500">Generation delay per source in seconds.</p>
+        </div>
+
+        <!-- Target Throughput -->
+        <div class="space-y-1.5">
+          <label class="block text-slate-300 font-medium" for="input-target-tp">Target Throughput (items/sec)</label>
+          <input type="number" id="input-target-tp" step="0.5" value="10.0" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1 text-slate-200 font-mono text-xs focus:ring-1 focus:ring-indigo-500">
+          <p class="text-[10px] text-slate-500">SLA threshold for Throughput.</p>
+        </div>
+
+        <!-- Target Latency -->
+        <div class="space-y-1.5">
+          <label class="block text-slate-300 font-medium" for="input-target-lat">Target Max Latency (ms)</label>
+          <input type="number" id="input-target-lat" step="10" value="500.0" class="w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1 text-slate-200 font-mono text-xs focus:ring-1 focus:ring-indigo-500">
+          <p class="text-[10px] text-slate-500">SLA ceiling for average latency.</p>
+        </div>
+      </div>
+    </details>
+
+    <!-- LIVE CONCURRENCY PIPELINE VISUALIZATION -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- COLUMN 1: PRODUCER THREADS (4 COLS) -->
+      <div class="lg:col-span-4 bg-slate-900/90 border border-slate-800 rounded-xl p-5 flex flex-col shadow-xl">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-cyan-400">Source Threads (Producers)</h2>
+          </div>
+          <span id="producers-count-badge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">3 ACTIVE</span>
+        </div>
+        
+        <p class="text-[11px] text-slate-400 mb-3 leading-relaxed">
+          Each source runs in an independent thread, sleeps for its configured interval, and pushes items <code class="text-cyan-300 bg-slate-800 px-1 py-0.5 rounded">data_queue.put()</code>. Blocks when queue is full.
+        </p>
+
+        <!-- Dynamic List of Producers -->
+        <div id="producers-container" class="space-y-3 flex-1 overflow-y-auto max-h-[460px] pr-1">
+          <!-- Populated by JavaScript -->
+        </div>
+      </div>
+
+      <!-- COLUMN 2: SHARED BOUNDED QUEUE & MUTEX LOCK (4 COLS) -->
+      <div class="lg:col-span-4 bg-slate-900/90 border border-slate-800 rounded-xl p-5 flex flex-col shadow-xl">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-amber-400">Bounded Buffer (queue.Queue)</h2>
+          </div>
+          <span id="queue-slots-badge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">MAX: 5</span>
+        </div>
+
+        <p class="text-[11px] text-slate-400 mb-3 leading-relaxed">
+          Thread-safe FIFO queue with condition variables. Provides automatic synchronization: blocks producers on full, blocks workers on empty.
+        </p>
+
+        <!-- Visual Queue Slots Conveyor -->
+        <div class="bg-slate-950 border border-slate-800/90 rounded-xl p-4 flex-1 flex flex-col justify-between">
+          <div class="flex items-center justify-between text-xs mb-2">
+            <span class="text-slate-400 font-mono text-[11px]">FIFO Conveyor Belt</span>
+            <span id="queue-status-text" class="text-[10px] font-mono font-semibold text-emerald-400">READY</span>
+          </div>
+
+          <!-- Slots Container -->
+          <div id="queue-slots-container" class="grid grid-cols-1 gap-2 my-2 overflow-y-auto max-h-[220px]">
+            <!-- Slots dynamically rendered -->
+          </div>
+
+          <!-- Queue Occupancy Indicator -->
+          <div class="pt-3 border-t border-slate-800/80">
+            <div class="flex justify-between text-[11px] text-slate-400 mb-1 font-mono">
+              <span>Occupancy</span>
+              <span id="queue-occupancy-text">0 / 5 (0%)</span>
+            </div>
+            <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+              <div id="queue-occupancy-bar" class="bg-amber-400 h-full w-0 transition-all duration-150"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- MUTEX LOCK INDICATOR -->
+        <div class="mt-4 bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div id="lock-icon-box" class="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <svg id="lock-icon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/></svg>
+            </div>
+            <div>
+              <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                results_lock
+                <span id="lock-status-badge" class="text-[9px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300">UNLOCKED</span>
+              </div>
+              <p class="text-[10px] text-slate-400" id="lock-holder-text">Protects results[] from race conditions.</p>
+            </div>
+          </div>
+          <div id="lock-activity-ping" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></div>
+        </div>
+
+      </div>
+
+      <!-- COLUMN 3: WORKER THREADS (4 COLS) -->
+      <div class="lg:col-span-4 bg-slate-900/90 border border-slate-800 rounded-xl p-5 flex flex-col shadow-xl">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-indigo-400 animate-pulse"></span>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-400">Worker Threads (Consumers)</h2>
+          </div>
+          <span id="workers-count-badge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">2 ACTIVE</span>
+        </div>
+
+        <p class="text-[11px] text-slate-400 mb-3 leading-relaxed">
+          Worker threads continuously consume items via <code class="text-indigo-300 bg-slate-800 px-1 py-0.5 rounded">data_queue.get()</code>, compute <code class="text-indigo-300">val²</code>, simulate I/O delay, and terminate on <code class="text-pink-400">stop_signal</code>.
+        </p>
+
+        <!-- Dynamic List of Workers -->
+        <div id="workers-container" class="space-y-3 flex-1 overflow-y-auto max-h-[460px] pr-1">
+          <!-- Populated by JavaScript -->
+        </div>
+      </div>
+
+    </div>
+
+    <!-- TABS: DATA STREAM, EVENT TIMELINE & CONCEPT MANUAL -->
+    <div class="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-xl">
+      <!-- Tab Header -->
+      <div class="flex border-b border-slate-800 bg-slate-950/60 text-xs px-4">
+        <button id="tab-btn-results" onclick="switchTab('results')" class="py-3 px-4 font-semibold border-b-2 border-indigo-500 text-indigo-400 flex items-center gap-2">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+          Processed Results Stream (<span id="results-tab-count">0</span>)
+        </button>
+        <button id="tab-btn-timeline" onclick="switchTab('timeline')" class="py-3 px-4 font-medium text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center gap-2">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          Thread Event Log (<span id="events-tab-count">0</span>)
+        </button>
+        <button id="tab-btn-concepts" onclick="switchTab('concepts')" class="py-3 px-4 font-medium text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center gap-2">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
+          Multithreading Architecture Guide
+        </button>
+      </div>
+
+      <!-- Tab 1: Results Table -->
+      <div id="tab-results" class="p-4 block">
+        <div class="overflow-x-auto max-h-[380px]">
+          <table class="w-full text-left text-xs font-mono">
+            <thead class="text-[11px] text-slate-400 uppercase bg-slate-950/80 sticky top-0 border-b border-slate-800">
+              <tr>
+                <th class="py-2.5 px-3">#</th>
+                <th class="py-2.5 px-3">Source ID</th>
+                <th class="py-2.5 px-3">Sequence</th>
+                <th class="py-2.5 px-3">Input (x)</th>
+                <th class="py-2.5 px-3">Output (x²)</th>
+                <th class="py-2.5 px-3">Worker Thread</th>
+                <th class="py-2.5 px-3">Processing Time</th>
+                <th class="py-2.5 px-3">Total Latency</th>
+                <th class="py-2.5 px-3 text-center">Verification</th>
+              </tr>
+            </thead>
+            <tbody id="results-table-body" class="divide-y divide-slate-800/60 text-slate-300">
+              <tr>
+                <td colspan="9" class="text-center py-8 text-slate-500 font-sans">
+                  No data processed yet. Click "Run Simulation" above to execute threads.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 2: Timeline Log -->
+      <div id="tab-timeline" class="p-4 hidden">
+        <div class="flex justify-between items-center mb-2">
+          <span class="text-xs text-slate-400">Real-time atomic thread synchronization and transition events:</span>
+          <button onclick="clearTimeline()" class="text-[10px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 border border-slate-700">Clear Log</button>
+        </div>
+        <div id="timeline-log-container" class="bg-slate-950 rounded-lg p-3 font-mono text-[11px] space-y-1.5 max-h-[350px] overflow-y-auto border border-slate-800/80">
+          <div class="text-slate-500">Timeline initialized. Ready for thread execution...</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Multithreading Architecture Guide -->
+      <div id="tab-concepts" class="p-6 hidden text-xs leading-relaxed space-y-6 max-h-[450px] overflow-y-auto">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+            <h3 class="text-sm font-bold text-cyan-400 mb-2 flex items-center gap-2">
+              <span class="w-6 h-6 rounded bg-cyan-500/20 text-cyan-300 flex items-center justify-center text-xs">1</span>
+              Producer-Consumer Pattern
+            </h3>
+            <p class="text-slate-300 mb-2">
+              Decouples data creation from data processing. Source threads generate work items at their own variable intervals without worrying about worker availability.
+            </p>
+            <div class="bg-slate-900 p-2.5 rounded font-mono text-[11px] text-slate-300">
+              <code>data_queue.put(item)  # Producer</code><br>
+              <code>item = data_queue.get() # Worker</code>
+            </div>
+          </div>
+
+          <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+            <h3 class="text-sm font-bold text-amber-400 mb-2 flex items-center gap-2">
+              <span class="w-6 h-6 rounded bg-amber-500/20 text-amber-300 flex items-center justify-center text-xs">2</span>
+              Bounded Queue & Backpressure
+            </h3>
+            <p class="text-slate-300 mb-2">
+              Using <code class="text-amber-300 font-mono">queue.Queue(maxsize)</code> limits memory usage. If producers generate faster than workers can process, the queue fills up and automatically blocks producer threads until space is made.
+            </p>
+            <div class="bg-slate-900 p-2.5 rounded font-mono text-[11px] text-slate-300">
+              <code>data_queue.full() -> blocks put()</code><br>
+              <code>data_queue.task_done() -> signals slot free</code>
+            </div>
+          </div>
+
+          <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+            <h3 class="text-sm font-bold text-emerald-400 mb-2 flex items-center gap-2">
+              <span class="w-6 h-6 rounded bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-xs">3</span>
+              Mutual Exclusion (Lock / Mutex)
+            </h3>
+            <p class="text-slate-300 mb-2">
+              When multiple worker threads attempt to write completed rows into the shared <code class="text-emerald-300 font-mono">results</code> list, a race condition could corrupt the data. <code class="text-emerald-300 font-mono">threading.Lock()</code> guarantees atomic write operations.
+            </p>
+            <div class="bg-slate-900 p-2.5 rounded font-mono text-[11px] text-slate-300">
+              <code>with results_lock:</code><br>
+              <code>&nbsp;&nbsp;&nbsp;&nbsp;results.append(row) # Atomic Write</code>
+            </div>
+          </div>
+
+          <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+            <h3 class="text-sm font-bold text-pink-400 mb-2 flex items-center gap-2">
+              <span class="w-6 h-6 rounded bg-pink-500/20 text-pink-300 flex items-center justify-center text-xs">4</span>
+              Poison Pill Shutdown Pattern
+            </h3>
+            <p class="text-slate-300 mb-2">
+              Abruptly killing threads is unsafe in Python. Instead, once all producers join, the coordinator places a sentinel <code class="text-pink-300 font-mono">stop_signal = object()</code> into the queue for each worker. When a worker dequeues this sentinel, it cleanly returns and terminates.
+            </p>
+            <div class="bg-slate-900 p-2.5 rounded font-mono text-[11px] text-slate-300">
+              <code>if item is stop_signal:</code><br>
+              <code>&nbsp;&nbsp;&nbsp;&nbsp;return  # Clean Thread Exit</code>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- JAVASCRIPT APPLICATION LOGIC -->
+  <script>
+    // System State
+    let engineMode = 'browser'; // 'backend' or 'browser'
+    let isRunning = false;
+    let sseEventSource = null;
+    let browserSimTimer = null;
+
+    // Simulation Data Tracking
+    let simStartTime = 0;
+    let expectedTotalItems = 15;
+    let processedResults = [];
+    let currentQueue = [];
+    let activeLockHolder = null;
+    let producerStates = {};
+    let workerStates = {};
+
+    // Initial Presets
+    const PRESET_CONFIGS = {
+      default: {
+        sources: 3,
+        items: 5,
+        workers: 2,
+        queue: 5,
+        intervals: "0.05, 0.08, 0.10",
+        delay: 0.10,
+        targetTp: 10.0,
+        targetLat: 500.0
+      },
+      backpressure: {
+        sources: 5,
+        items: 6,
+        workers: 1,
+        queue: 3,
+        intervals: "0.02, 0.03, 0.02, 0.04, 0.02",
+        delay: 0.25,
+        targetTp: 4.0,
+        targetLat: 1000.0
+      },
+      starvation: {
+        sources: 2,
+        items: 4,
+        workers: 6,
+        queue: 10,
+        intervals: "0.30, 0.40",
+        delay: 0.05,
+        targetTp: 5.0,
+        targetLat: 200.0
+      },
+      high_concurrency: {
+        sources: 6,
+        items: 8,
+        workers: 6,
+        queue: 8,
+        intervals: "0.06, 0.06, 0.07, 0.07, 0.08, 0.08",
+        delay: 0.08,
+        targetTp: 25.0,
+        targetLat: 300.0
+      }
+    };
+
+    function init() {
+      checkBackendAvailability();
+      updateConfigReadouts();
+      renderVisualPipeline();
+    }
+
+    async function checkBackendAvailability() {
+      try {
+        const res = await fetch('/api/health');
+        if (res.ok) {
+          const dot = document.getElementById('backend-dot');
+          dot.className = "w-2 h-2 rounded-full bg-emerald-400";
+        }
+      } catch (e) {
+        // Backend not currently responding (e.g., opened as static HTML file)
+        const dot = document.getElementById('backend-dot');
+        dot.className = "w-2 h-2 rounded-full bg-slate-500";
+      }
+    }
+
+    function setEngineMode(mode) {
+      engineMode = mode;
+      const bBtn = document.getElementById('mode-backend-btn');
+      const wBtn = document.getElementById('mode-browser-btn');
+      if (mode === 'backend') {
+        bBtn.className = "px-2.5 py-1 rounded font-medium bg-indigo-600 text-white shadow-sm flex items-center gap-1.5";
+        wBtn.className = "px-2.5 py-1 rounded font-medium text-slate-400 hover:text-white flex items-center gap-1.5";
+        logTimeline("Mode changed to Python Backend (SSE streaming from real Python threads).", "sys");
+      } else {
+        wBtn.className = "px-2.5 py-1 rounded font-medium bg-indigo-600 text-white shadow-sm flex items-center gap-1.5";
+        bBtn.className = "px-2.5 py-1 rounded font-medium text-slate-400 hover:text-white flex items-center gap-1.5";
+        logTimeline("Mode changed to Browser Engine (Client-side simulation).", "sys");
+      }
+    }
+
+    function applyPreset(key) {
+      const cfg = PRESET_CONFIGS[key];
+      if (!cfg) return;
+
+      document.getElementById('input-sources').value = cfg.sources;
+      document.getElementById('input-items').value = cfg.items;
+      document.getElementById('input-workers').value = cfg.workers;
+      document.getElementById('input-queue').value = cfg.queue;
+      document.getElementById('input-intervals').value = cfg.intervals;
+      document.getElementById('input-delay').value = cfg.delay;
+      document.getElementById('input-target-tp').value = cfg.targetTp;
+      document.getElementById('input-target-lat').value = cfg.targetLat;
+
+      updateConfigReadouts();
+      resetSystemState();
+      logTimeline(`Loaded preset scenario: [${key.toUpperCase()}]`, "sys");
+    }
+
+    function updateConfigReadouts() {
+      const s = document.getElementById('input-sources').value;
+      const it = document.getElementById('input-items').value;
+      const w = document.getElementById('input-workers').value;
+      const q = document.getElementById('input-queue').value;
+      const d = document.getElementById('input-delay').value;
+      const tp = document.getElementById('input-target-tp').value;
+      const lat = document.getElementById('input-target-lat').value;
+
+      document.getElementById('label-sources').textContent = s;
+      document.getElementById('label-items').textContent = it;
+      document.getElementById('label-workers').textContent = w;
+      document.getElementById('label-queue').textContent = q;
+      document.getElementById('label-delay').textContent = `${parseFloat(d).toFixed(2)}s`;
+
+      document.getElementById('badge-throughput').textContent = `TARGET: ${parseFloat(tp).toFixed(1)}`;
+      document.getElementById('badge-latency').textContent = `TARGET: < ${parseFloat(lat).toFixed(0)} ms`;
+
+      expectedTotalItems = parseInt(s) * parseInt(it);
+      document.getElementById('badge-processed-count').textContent = `0 / ${expectedTotalItems} ITEMS`;
+
+      document.getElementById('producers-count-badge').textContent = `${s} ACTIVE`;
+      document.getElementById('workers-count-badge').textContent = `${w} ACTIVE`;
+      document.getElementById('queue-slots-badge').textContent = `MAX: ${q}`;
+
+      renderVisualPipeline();
+    }
+
+    function renderVisualPipeline() {
+      const numSources = parseInt(document.getElementById('input-sources').value);
+      const numWorkers = parseInt(document.getElementById('input-workers').value);
+      const queueMax = parseInt(document.getElementById('input-queue').value);
+
+      // Render Producers
+      const prodContainer = document.getElementById('producers-container');
+      prodContainer.innerHTML = '';
+      for (let i = 1; i <= numSources; i++) {
+        const state = producerStates[i] || { status: 'idle', count: 0, total: parseInt(document.getElementById('input-items').value) };
+        prodContainer.innerHTML += `
+          <div id="producer-card-${i}" class="bg-slate-950/80 border border-slate-800 rounded-lg p-3 transition-all duration-200">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold font-mono text-cyan-300 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-cyan-400"></span> Source-${i}
+              </span>
+              <span id="prod-status-${i}" class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-400">
+                ${state.status.toUpperCase()}
+              </span>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-slate-400 mt-2 font-mono">
+              <span>Item: <strong id="prod-seq-${i}" class="text-slate-200">${state.count}</strong> / ${state.total}</span>
+              <span id="prod-detail-${i}" class="text-[10px] text-slate-500">Wait: -</span>
+            </div>
+            <div class="w-full bg-slate-800 h-1 rounded-full mt-2 overflow-hidden">
+              <div id="prod-progress-${i}" class="bg-cyan-500 h-full w-0 transition-all duration-150"></div>
+            </div>
+          </div>
+        `;
+      }
+
+      // Render Queue Slots
+      renderQueueSlots(queueMax);
+
+      // Render Workers
+      const workContainer = document.getElementById('workers-container');
+      workContainer.innerHTML = '';
+      for (let j = 1; j <= numWorkers; j++) {
+        const state = workerStates[j] || { status: 'idle', current: null, count: 0 };
+        workContainer.innerHTML += `
+          <div id="worker-card-${j}" class="bg-slate-950/80 border border-slate-800 rounded-lg p-3 transition-all duration-200">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold font-mono text-indigo-300 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-indigo-400"></span> Worker-${j}
+              </span>
+              <span id="worker-status-${j}" class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-400">
+                ${state.status.toUpperCase()}
+              </span>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-slate-400 mt-2 font-mono">
+              <span id="worker-task-${j}">Idle</span>
+              <span>Done: <strong id="worker-count-${j}" class="text-slate-200">${state.count}</strong></span>
+            </div>
+            <div class="w-full bg-slate-800 h-1 rounded-full mt-2 overflow-hidden">
+              <div id="worker-progress-${j}" class="bg-indigo-500 h-full w-0 transition-all duration-150"></div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function renderQueueSlots(maxSlots) {
+      const container = document.getElementById('queue-slots-container');
+      container.innerHTML = '';
+
+      for (let k = 0; k < maxSlots; k++) {
+        const item = currentQueue[k];
+        if (item) {
+          container.innerHTML += `
+            <div class="bg-amber-500/10 border border-amber-500/30 rounded px-2.5 py-1.5 flex items-center justify-between text-xs font-mono text-amber-200 animate-pulse">
+              <span class="flex items-center gap-1.5 font-bold">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                Slot #${k+1}: [S${item.source}:#${item.sequence}]
+              </span>
+              <span class="text-[10px] bg-amber-500/20 px-1.5 py-0.5 rounded text-amber-300">
+                val: ${item.value}
+              </span>
+            </div>
+          `;
+        } else {
+          container.innerHTML += `
+            <div class="border border-dashed border-slate-800 rounded px-2.5 py-1.5 flex items-center justify-between text-xs font-mono text-slate-600">
+              <span>Slot #${k+1}: [EMPTY]</span>
+              <span class="text-[10px] text-slate-700">Free</span>
+            </div>
+          `;
+        }
+      }
+
+      const qSize = currentQueue.length;
+      const pct = Math.min(100, Math.round((qSize / maxSlots) * 100));
+      document.getElementById('queue-occupancy-text').textContent = `${qSize} / ${maxSlots} (${pct}%)`;
+      document.getElementById('queue-occupancy-bar').style.width = `${pct}%`;
+      document.getElementById('badge-qsize').textContent = `${qSize} / ${maxSlots} SLOTS`;
+      document.getElementById('metric-queue-pct').innerHTML = `${pct}% <span class="text-xs font-normal text-slate-400 font-sans">capacity</span>`;
+
+      const bpStatus = document.getElementById('status-backpressure');
+      if (pct >= 100) {
+        bpStatus.textContent = "QUEUE FULL (BLOCKED)";
+        bpStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30 animate-pulse";
+      } else if (pct >= 70) {
+        bpStatus.textContent = "HEAVY LOAD";
+        bpStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-400";
+      } else {
+        bpStatus.textContent = "NORMAL";
+        bpStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400";
+      }
+    }
+
+    function toggleSimulation() {
+      if (isRunning) {
+        stopSimulation();
+      } else {
+        startSimulation();
+      }
+    }
+
+    function startSimulation() {
+      resetSystemState();
+      isRunning = true;
+      simStartTime = performance.now();
+
+      const runBtn = document.getElementById('btn-run');
+      runBtn.className = "bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs px-4 py-1.5 rounded-lg shadow-lg flex items-center gap-1.5";
+      document.getElementById('run-btn-label').textContent = "Stop Simulation";
+      document.getElementById('run-icon').innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z"/>`;
+
+      logTimeline("▶ Multi-threaded simulation initiated.", "sys");
+
+      if (engineMode === 'backend') {
+        startBackendSSE();
+      } else {
+        startBrowserSimulation();
+      }
+    }
+
+    function stopSimulation() {
+      isRunning = false;
+      if (sseEventSource) {
+        sseEventSource.close();
+        sseEventSource = null;
+      }
+      if (browserSimTimer) {
+        clearInterval(browserSimTimer);
+        browserSimTimer = null;
+      }
+
+      const runBtn = document.getElementById('btn-run');
+      runBtn.className = "bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs px-4 py-1.5 rounded-lg shadow-lg flex items-center gap-1.5";
+      document.getElementById('run-btn-label').textContent = "Run Simulation";
+      document.getElementById('run-icon').innerHTML = `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>`;
+      logTimeline("⏹ Simulation halted.", "sys");
+    }
+
+    function resetSystemState() {
+      if (isRunning) stopSimulation();
+
+      processedResults = [];
+      currentQueue = [];
+      activeLockHolder = null;
+      producerStates = {};
+      workerStates = {};
+
+      document.getElementById('results-table-body').innerHTML = `
+        <tr>
+          <td colspan="9" class="text-center py-8 text-slate-500 font-sans">
+            No data processed yet. Click "Run Simulation" above to execute threads.
+          </td>
+        </tr>
+      `;
+      document.getElementById('results-tab-count').textContent = "0";
+      document.getElementById('events-tab-count').textContent = "0";
+
+      document.getElementById('metric-throughput').innerHTML = `0.00 <span class="text-xs font-normal text-slate-400 font-sans">items/s</span>`;
+      document.getElementById('status-throughput').textContent = "PENDING";
+      document.getElementById('status-throughput').className = "text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400";
+      document.getElementById('bar-throughput').style.width = '0%';
+
+      document.getElementById('metric-latency').innerHTML = `0.0 <span class="text-xs font-normal text-slate-400 font-sans">ms</span>`;
+      document.getElementById('status-latency').textContent = "PENDING";
+      document.getElementById('status-latency').className = "text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400";
+      document.getElementById('bar-latency').style.width = '0%';
+
+      document.getElementById('metric-integrity').innerHTML = `100% <span class="text-xs font-normal text-slate-400 font-sans">valid math (x²)</span>`;
+      document.getElementById('status-integrity').textContent = "PASS";
+      document.getElementById('metric-errors').textContent = "0";
+      document.getElementById('metric-runtime').textContent = "Elapsed: 0.00s";
+
+      setLockState(false, null);
+      updateConfigReadouts();
+    }
+
+    // --- SSE BACKEND CONNECTOR ---
+    function startBackendSSE() {
+      const payload = {
+        num_sources: parseInt(document.getElementById('input-sources').value),
+        items_per_source: parseInt(document.getElementById('input-items').value),
+        worker_count: parseInt(document.getElementById('input-workers').value),
+        queue_size: parseInt(document.getElementById('input-queue').value),
+        processing_delay: parseFloat(document.getElementById('input-delay').value),
+        target_throughput: parseFloat(document.getElementById('input-target-tp').value),
+        target_avg_latency_ms: parseFloat(document.getElementById('input-target-lat').value),
+        source_intervals: document.getElementById('input-intervals').value.split(',').map(x => parseFloat(x.trim()) || 0.1)
+      };
+
+      const params = new URLSearchParams({
+        num_sources: payload.num_sources,
+        items_per_source: payload.items_per_source,
+        worker_count: payload.worker_count,
+        queue_size: payload.queue_size,
+        processing_delay: payload.processing_delay,
+        target_throughput: payload.target_throughput,
+        target_avg_latency_ms: payload.target_avg_latency_ms,
+        source_intervals: document.getElementById('input-intervals').value
+      });
+
+      sseEventSource = new EventSource(`/api/run?${params.toString()}`);
+
+      sseEventSource.onmessage = (e) => {
+        try {
+          const event = JSON.parse(e.data);
+          handleSimulationEvent(event);
+        } catch (err) {
+          console.error("SSE parse error", err);
+        }
+      };
+
+      sseEventSource.addEventListener('done', (e) => {
+        logTimeline("✓ Python multithreaded run completed.", "sys");
+        stopSimulation();
+      });
+
+      sseEventSource.onerror = (err) => {
+        console.warn("SSE connection error. Falling back to browser simulation engine.", err);
+        if (sseEventSource) {
+          sseEventSource.close();
+          sseEventSource = null;
+        }
+        setEngineMode('browser');
+        startBrowserSimulation();
+      };
+    }
+
+    // --- CLIENT-SIDE ENGINE (BROWSER FALLBACK) ---
+    function startBrowserSimulation() {
+      const numSources = parseInt(document.getElementById('input-sources').value);
+      const itemsPerSource = parseInt(document.getElementById('input-items').value);
+      const numWorkers = parseInt(document.getElementById('input-workers').value);
+      const queueSize = parseInt(document.getElementById('input-queue').value);
+      const processingDelay = parseFloat(document.getElementById('input-delay').value);
+      const targetTp = parseFloat(document.getElementById('input-target-tp').value);
+      const targetLat = parseFloat(document.getElementById('input-target-lat').value);
+
+      const intervalStrings = document.getElementById('input-intervals').value.split(',');
+      const intervals = [];
+      for (let i = 0; i < numSources; i++) {
+        intervals.push(parseFloat(intervalStrings[i]) || 0.10);
+      }
+
+      handleSimulationEvent({
+        type: 'system_start',
+        timestamp: 0,
+        data: {
+          num_sources: numSources,
+          items_per_source: itemsPerSource,
+          total_expected: numSources * itemsPerSource,
+          worker_count: numWorkers,
+          queue_size: queueSize,
+          processing_delay: processingDelay,
+          target_throughput: targetTp,
+          target_avg_latency_ms: targetLat
+        }
+      });
+
+      // Simulated Thread Queues
+      const simQueue = [];
+      let stopSignalsQueued = false;
+      const STOP_SIGNAL = '__STOP__';
+      let workersActive = numWorkers;
+      let producersActive = numSources;
+
+      // Start producers
+      for (let s = 1; s <= numSources; s++) {
+        const sourceId = s;
+        handleSimulationEvent({ type: 'producer_start', timestamp: 0, data: { source_id: sourceId } });
+
+        let seq = 1;
+        function produceStep() {
+          if (!isRunning) return;
+          if (seq > itemsPerSource) {
+            producersActive--;
+            handleSimulationEvent({ type: 'producer_done', timestamp: (performance.now() - simStartTime)/1000, data: { source_id: sourceId } });
+            if (producersActive === 0) {
+              handleSimulationEvent({ type: 'all_producers_joined', timestamp: (performance.now() - simStartTime)/1000, data: { queue_size_remaining: simQueue.length } });
+            }
+            return;
+          }
+
+          const currentSeq = seq;
+          handleSimulationEvent({
+            type: 'producer_waiting',
+            timestamp: (performance.now() - simStartTime)/1000,
+            data: { source_id: sourceId, sequence: currentSeq, interval: intervals[sourceId - 1] }
+          });
+
+          setTimeout(() => {
+            if (!isRunning) return;
+            const item = {
+              source: sourceId,
+              sequence: currentSeq,
+              value: sourceId * 10 + currentSeq,
+              created_at: performance.now()
+            };
+
+            // Check if queue full
+            if (simQueue.length >= queueSize) {
+              handleSimulationEvent({
+                type: 'queue_full_blocked',
+                timestamp: (performance.now() - simStartTime)/1000,
+                data: { source_id: sourceId, item: item, current_qsize: simQueue.length, maxsize: queueSize }
+              });
+            }
+
+            simQueue.push(item);
+            handleSimulationEvent({
+              type: 'item_enqueued',
+              timestamp: (performance.now() - simStartTime)/1000,
+              data: { source_id: sourceId, item: item, current_qsize: simQueue.length, maxsize: queueSize }
+            });
+
+            seq++;
+            produceStep();
+          }, intervals[sourceId - 1] * 1000);
+        }
+
+        produceStep();
+      }
+
+      // Start workers
+      for (let w = 1; w <= numWorkers; w++) {
+        const workerId = w;
+        const workerName = `Worker-${workerId}`;
+        handleSimulationEvent({ type: 'worker_start', timestamp: 0, data: { worker_id: workerId, worker_name: workerName } });
+
+        function workerLoop() {
+          if (!isRunning) return;
+
+          handleSimulationEvent({
+            type: 'worker_waiting',
+            timestamp: (performance.now() - simStartTime)/1000,
+            data: { worker_id: workerId, worker_name: workerName, current_qsize: simQueue.length }
+          });
+
+          // Check if queue has item
+          if (simQueue.length > 0) {
+            const item = simQueue.shift();
+
+            if (item === STOP_SIGNAL) {
+              handleSimulationEvent({
+                type: 'worker_stop_signal',
+                timestamp: (performance.now() - simStartTime)/1000,
+                data: { worker_id: workerId, worker_name: workerName }
+              });
+              workersActive--;
+              if (workersActive === 0) {
+                finalizeSimulation();
+              }
+              return;
+            }
+
+            const procStart = performance.now();
+            handleSimulationEvent({
+              type: 'worker_processing_start',
+              timestamp: (performance.now() - simStartTime)/1000,
+              data: {
+                worker_id: workerId,
+                worker_name: workerName,
+                item: item,
+                input: item.value,
+                delay: processingDelay,
+                current_qsize: simQueue.length
+              }
+            });
+
+            setTimeout(() => {
+              if (!isRunning) return;
+              const finished = performance.now();
+              const output = item.value * item.value;
+              const row = {
+                source: item.source,
+                sequence: item.sequence,
+                input: item.value,
+                output: output,
+                worker: workerName,
+                processing_ms: finished - procStart,
+                latency_ms: finished - item.created_at
+              };
+
+              // Mutex lock simulation
+              handleSimulationEvent({ type: 'lock_acquire_requested', timestamp: (performance.now() - simStartTime)/1000, data: { worker_id: workerId, worker_name: workerName } });
+              handleSimulationEvent({ type: 'lock_acquired', timestamp: (performance.now() - simStartTime)/1000, data: { worker_id: workerId, worker_name: workerName } });
+              
+              setTimeout(() => {
+                handleSimulationEvent({ type: 'lock_released', timestamp: (performance.now() - simStartTime)/1000, data: { worker_id: workerId, worker_name: workerName } });
+                handleSimulationEvent({
+                  type: 'worker_item_finished',
+                  timestamp: (performance.now() - simStartTime)/1000,
+                  data: { worker_id: workerId, worker_name: workerName, row: row, total_results: processedResults.length + 1 }
+                });
+
+                // Check if all items processed to queue stop signals
+                if (producersActive === 0 && simQueue.length === 0 && !stopSignalsQueued && (processedResults.length + 1 >= expectedTotalItems)) {
+                  stopSignalsQueued = true;
+                  handleSimulationEvent({ type: 'sending_stop_signals', timestamp: (performance.now() - simStartTime)/1000, data: { worker_count: numWorkers } });
+                  for (let k = 0; k < numWorkers; k++) {
+                    simQueue.push(STOP_SIGNAL);
+                  }
+                }
+
+                setTimeout(workerLoop, 10);
+              }, 15);
+
+            }, processingDelay * 1000);
+
+          } else {
+            // Queue empty, wait and recheck
+            setTimeout(workerLoop, 20);
+          }
+        }
+
+        setTimeout(workerLoop, 50);
+      }
+
+      function finalizeSimulation() {
+        const elapsed = (performance.now() - simStartTime) / 1000;
+        const count = processedResults.length;
+        const avgProc = count ? processedResults.reduce((a, b) => a + b.processing_ms, 0) / count : 0;
+        const avgLat = count ? processedResults.reduce((a, b) => a + b.latency_ms, 0) / count : 0;
+        const tp = elapsed > 0 ? count / elapsed : 0;
+
+        const metrics = {
+          workers: numWorkers,
+          sources: numSources,
+          items_per_source: itemsPerSource,
+          expected_count: expectedTotalItems,
+          processed: count,
+          errors_count: 0,
+          seconds: elapsed,
+          throughput: tp,
+          target_throughput: targetTp,
+          throughput_pass: tp >= targetTp,
+          processing_ms: avgProc,
+          latency_ms: avgLat,
+          target_avg_latency_ms: targetLat,
+          latency_pass: avgLat <= targetLat,
+          integrity: count === expectedTotalItems
+        };
+
+        handleSimulationEvent({
+          type: 'system_finished',
+          timestamp: elapsed,
+          data: { metrics: metrics, results_count: count }
+        });
+
+        stopSimulation();
+      }
+    }
+
+    // --- EVENT DISPATCHER & STATE MACHINE ---
+    function handleSimulationEvent(event) {
+      const type = event.type;
+      const d = event.data || {};
+      const timeStr = event.timestamp ? `${parseFloat(event.timestamp).toFixed(3)}s` : '0.000s';
+
+      switch (type) {
+        case 'system_start':
+          expectedTotalItems = d.total_expected || (d.num_sources * d.items_per_source);
+          document.getElementById('badge-processed-count').textContent = `0 / ${expectedTotalItems} ITEMS`;
+          logTimeline(`System started. Expected: ${expectedTotalItems} items across ${d.num_sources} sources and ${d.worker_count} workers.`, "sys");
+          break;
+
+        case 'producer_start':
+          producerStates[d.source_id] = { status: 'running', count: 0, total: parseInt(document.getElementById('input-items').value) };
+          updateProducerUI(d.source_id, 'ACTIVE', 0, 'Ready');
+          logTimeline(`[Source-${d.source_id}] Thread started.`, "prod");
+          break;
+
+        case 'producer_waiting':
+          updateProducerUI(d.source_id, 'WAITING', d.sequence - 1, `Wait: ${(d.interval*1000).toFixed(0)}ms`);
+          break;
+
+        case 'queue_full_blocked':
+          updateProducerUI(d.source_id, 'BLOCKED (QUEUE FULL)', d.item.sequence - 1, 'Waiting for free slot');
+          logTimeline(`🛑 [Source-${d.source_id}] BLOCKED on put() — Queue full (${d.current_qsize}/${d.maxsize})`, "alert");
+          break;
+
+        case 'item_enqueued':
+          currentQueue.push(d.item);
+          renderQueueSlots(parseInt(document.getElementById('input-queue').value));
+          updateProducerUI(d.source_id, 'PRODUCING', d.item.sequence, `Pushed item ${d.item.sequence}`);
+          logTimeline(`[Source-${d.source_id}] Enqueued item #${d.item.sequence} (val: ${d.item.value}) -> Queue: ${d.current_qsize}/${d.maxsize}`, "prod");
+          break;
+
+        case 'producer_done':
+          updateProducerUI(d.source_id, 'FINISHED', parseInt(document.getElementById('input-items').value), 'All items generated');
+          logTimeline(`✓ [Source-${d.source_id}] Finished generating items. Joining thread.`, "prod");
+          break;
+
+        case 'worker_start':
+          workerStates[d.worker_id] = { status: 'waiting', current: null, count: 0 };
+          updateWorkerUI(d.worker_id, 'WAITING', 'Waiting for queue data', 0);
+          logTimeline(`[${d.worker_name}] Thread started.`, "work");
+          break;
+
+        case 'worker_waiting':
+          updateWorkerUI(d.worker_id, 'WAITING', 'Blocked on queue.get()', workerStates[d.worker_id]?.count || 0);
+          break;
+
+        case 'worker_processing_start':
+          // Remove from local queue representation
+          if (currentQueue.length > 0) {
+            currentQueue.shift();
+            renderQueueSlots(parseInt(document.getElementById('input-queue').value));
+          }
+          updateWorkerUI(d.worker_id, 'PROCESSING', `Task S${d.item.source}:#${d.item.sequence} (${d.input}²)`, workerStates[d.worker_id]?.count || 0, d.delay);
+          logTimeline(`[${d.worker_name}] Dequeued item S${d.item.source}:#${d.item.sequence} (input: ${d.input}). Simulating ${d.delay}s I/O.`, "work");
+          break;
+
+        case 'lock_acquire_requested':
+          break;
+
+        case 'lock_acquired':
+          setLockState(true, d.worker_name);
+          break;
+
+        case 'lock_released':
+          setLockState(false, null);
+          break;
+
+        case 'worker_item_finished':
+          processedResults.push(d.row);
+          if (workerStates[d.worker_id]) workerStates[d.worker_id].count++;
+          updateWorkerUI(d.worker_id, 'WAITING', 'Task done', workerStates[d.worker_id]?.count || 0);
+          appendResultTableRow(d.row);
+          updateMetricsLive();
+          logTimeline(`[${d.worker_name}] Completed item S${d.row.source}:#${d.row.sequence} -> ${d.row.input}² = ${d.row.output} (Latency: ${d.row.latency_ms.toFixed(1)}ms)`, "work");
+          break;
+
+        case 'worker_stop_signal':
+          updateWorkerUI(d.worker_id, 'TERMINATED', 'Poison pill received', workerStates[d.worker_id]?.count || 0);
+          logTimeline(`[${d.worker_name}] Received stop_signal (Poison Pill). Exiting gracefully.`, "term");
+          break;
+
+        case 'system_finished':
+          const m = d.metrics;
+          logTimeline(`★ SYSTEM COMPLETE: Throughput: ${m.throughput.toFixed(2)} items/s | Latency: ${m.latency_ms.toFixed(1)}ms | Integrity: ${m.integrity ? 'PASS' : 'FAIL'}`, "sys");
+          finalizeMetricsUI(m);
+          break;
+      }
+    }
+
+    function updateProducerUI(id, status, count, detail) {
+      const card = document.getElementById(`producer-card-${id}`);
+      const st = document.getElementById(`prod-status-${id}`);
+      const sq = document.getElementById(`prod-seq-${id}`);
+      const dt = document.getElementById(`prod-detail-${id}`);
+      const pr = document.getElementById(`prod-progress-${id}`);
+      if (!st) return;
+
+      st.textContent = status;
+      sq.textContent = count;
+      dt.textContent = detail;
+
+      const total = parseInt(document.getElementById('input-items').value);
+      const pct = Math.min(100, Math.round((count / total) * 100));
+      pr.style.width = `${pct}%`;
+
+      if (status.includes('BLOCKED')) {
+        st.className = "px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-rose-500/20 text-rose-400 border border-rose-500/30 animate-pulse";
+        card.className = "bg-slate-950/80 border border-rose-500/40 rounded-lg p-3";
+      } else if (status === 'FINISHED') {
+        st.className = "px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-400";
+        card.className = "bg-slate-950/80 border border-slate-800 rounded-lg p-3 opacity-75";
+      } else {
+        st.className = "px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20";
+        card.className = "bg-slate-950/80 border border-slate-800 rounded-lg p-3";
+      }
+    }
+
+    function updateWorkerUI(id, status, task, count, delaySec) {
+      const card = document.getElementById(`worker-card-${id}`);
+      const st = document.getElementById(`worker-status-${id}`);
+      const tk = document.getElementById(`worker-task-${id}`);
+      const cn = document.getElementById(`worker-count-${id}`);
+      const pr = document.getElementById(`worker-progress-${id}`);
+      if (!st) return;
+
+      st.textContent = status;
+      tk.textContent = task;
+      cn.textContent = count;
+
+      if (status === 'PROCESSING') {
+        st.className = "px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 animate-pulse";
+        card.className = "bg-slate-950/80 border border-indigo-500/40 rounded-lg p-3 shadow-md shadow-indigo-500/10";
+        pr.style.width = '100%';
+        pr.style.transitionDuration = `${(delaySec || 0.1)}s`;
+      } else if (status === 'TERMINATED') {
+        st.className = "px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-500";
+        card.className = "bg-slate-950/80 border border-slate-800 rounded-lg p-3 opacity-60";
+        pr.style.width = '0%';
+      } else {
+        st.className = "px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-400";
+        card.className = "bg-slate-950/80 border border-slate-800 rounded-lg p-3";
+        pr.style.width = '0%';
+        pr.style.transitionDuration = '0.1s';
+      }
+    }
+
+    function setLockState(isLocked, holderName) {
+      const box = document.getElementById('lock-icon-box');
+      const badge = document.getElementById('lock-status-badge');
+      const text = document.getElementById('lock-holder-text');
+      const ping = document.getElementById('lock-activity-ping');
+
+      if (isLocked) {
+        box.className = "w-8 h-8 rounded-lg bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400 animate-pulse";
+        badge.className = "text-[9px] font-mono px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300";
+        badge.textContent = `LOCKED by ${holderName}`;
+        text.textContent = `Acquired lock. Writing output to shared results array safely.`;
+        ping.className = "w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping";
+      } else {
+        box.className = "w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400";
+        badge.className = "text-[9px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300";
+        badge.textContent = "UNLOCKED";
+        text.textContent = `results_lock is free. Ready for concurrent worker writes.`;
+        ping.className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+      }
+    }
+
+    function appendResultTableRow(row) {
+      const tbody = document.getElementById('results-table-body');
+      if (processedResults.length === 1) {
+        tbody.innerHTML = '';
+      }
+
+      const isMathCorrect = (row.input * row.input) === row.output;
+
+      const tr = document.createElement('tr');
+      tr.className = "hover:bg-slate-800/40 transition-colors";
+      tr.innerHTML = `
+        <td class="py-2 px-3 text-slate-500">${processedResults.length}</td>
+        <td class="py-2 px-3 text-cyan-400 font-bold">Source-${row.source}</td>
+        <td class="py-2 px-3 text-slate-300">#${row.sequence}</td>
+        <td class="py-2 px-3 font-mono text-indigo-300">${row.input}</td>
+        <td class="py-2 px-3 font-mono font-bold text-white">${row.output}</td>
+        <td class="py-2 px-3 text-indigo-400">${row.worker}</td>
+        <td class="py-2 px-3 text-slate-400">${row.processing_ms.toFixed(1)} ms</td>
+        <td class="py-2 px-3 font-bold ${row.latency_ms > 500 ? 'text-amber-400' : 'text-emerald-400'}">${row.latency_ms.toFixed(1)} ms</td>
+        <td class="py-2 px-3 text-center">
+          ${isMathCorrect ? '<span class="text-emerald-400 font-bold">✓ PASS</span>' : '<span class="text-rose-400 font-bold">✗ FAIL</span>'}
+        </td>
+      `;
+      tbody.prepend(tr);
+
+      document.getElementById('results-tab-count').textContent = processedResults.length;
+      document.getElementById('badge-processed-count').textContent = `${processedResults.length} / ${expectedTotalItems} ITEMS`;
+    }
+
+    function updateMetricsLive() {
+      const count = processedResults.length;
+      const elapsed = Math.max(0.001, (performance.now() - simStartTime) / 1000);
+      const tp = count / elapsed;
+
+      const avgLat = processedResults.reduce((a, b) => a + b.latency_ms, 0) / count;
+      const targetTp = parseFloat(document.getElementById('input-target-tp').value);
+      const targetLat = parseFloat(document.getElementById('input-target-lat').value);
+
+      document.getElementById('metric-throughput').innerHTML = `${tp.toFixed(2)} <span class="text-xs font-normal text-slate-400 font-sans">items/s</span>`;
+      const tpStatus = document.getElementById('status-throughput');
+      if (tp >= targetTp) {
+        tpStatus.textContent = "PASS";
+        tpStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
+      } else {
+        tpStatus.textContent = "FAIL";
+        tpStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30";
+      }
+      document.getElementById('bar-throughput').style.width = `${Math.min(100, (tp / targetTp) * 100)}%`;
+
+      document.getElementById('metric-latency').innerHTML = `${avgLat.toFixed(1)} <span class="text-xs font-normal text-slate-400 font-sans">ms</span>`;
+      const latStatus = document.getElementById('status-latency');
+      if (avgLat <= targetLat) {
+        latStatus.textContent = "PASS";
+        latStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
+      } else {
+        latStatus.textContent = "FAIL";
+        latStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30";
+      }
+      document.getElementById('bar-latency').style.width = `${Math.min(100, (avgLat / targetLat) * 100)}%`;
+
+      document.getElementById('metric-runtime').textContent = `Elapsed: ${elapsed.toFixed(2)}s`;
+    }
+
+    function finalizeMetricsUI(m) {
+      document.getElementById('metric-throughput').innerHTML = `${m.throughput.toFixed(2)} <span class="text-xs font-normal text-slate-400 font-sans">items/s</span>`;
+      const tpStatus = document.getElementById('status-throughput');
+      tpStatus.textContent = m.throughput_pass ? "PASS" : "FAIL";
+      tpStatus.className = m.throughput_pass 
+        ? "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+        : "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30";
+
+      document.getElementById('metric-latency').innerHTML = `${m.latency_ms.toFixed(1)} <span class="text-xs font-normal text-slate-400 font-sans">ms</span>`;
+      const latStatus = document.getElementById('status-latency');
+      latStatus.textContent = m.latency_pass ? "PASS" : "FAIL";
+      latStatus.className = m.latency_pass 
+        ? "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+        : "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30";
+
+      document.getElementById('status-integrity').textContent = m.integrity ? "PASS" : "FAIL";
+      document.getElementById('metric-errors').textContent = m.errors_count;
+      document.getElementById('metric-runtime').textContent = `Elapsed: ${m.seconds.toFixed(2)}s`;
+    }
+
+    function logTimeline(msg, category) {
+      const container = document.getElementById('timeline-log-container');
+      const timeStr = new Date().toLocaleTimeString();
+      let colorClass = "text-slate-300";
+      if (category === "alert") colorClass = "text-rose-400 font-bold";
+      if (category === "sys") colorClass = "text-cyan-400";
+      if (category === "prod") colorClass = "text-cyan-300";
+      if (category === "work") colorClass = "text-indigo-300";
+      if (category === "term") colorClass = "text-pink-400 font-bold";
+
+      const row = document.createElement('div');
+      row.className = `flex items-start gap-2 py-0.5 ${colorClass}`;
+      row.innerHTML = `<span class="text-slate-600 select-none">[${timeStr}]</span> <span>${msg}</span>`;
+
+      container.prepend(row);
+      const count = container.children.length;
+      document.getElementById('events-tab-count').textContent = count;
+    }
+
+    function clearTimeline() {
+      document.getElementById('timeline-log-container').innerHTML = '<div class="text-slate-500">Timeline cleared.</div>';
+      document.getElementById('events-tab-count').textContent = "0";
+    }
+
+    function switchTab(tabKey) {
+      const tabs = ['results', 'timeline', 'concepts'];
+      tabs.forEach(t => {
+        document.getElementById(`tab-${t}`).className = (t === tabKey) ? "p-4 block" : "p-4 hidden";
+        const btn = document.getElementById(`tab-btn-${t}`);
+        if (t === tabKey) {
+          btn.className = "py-3 px-4 font-semibold border-b-2 border-indigo-500 text-indigo-400 flex items-center gap-2";
+        } else {
+          btn.className = "py-3 px-4 font-medium text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center gap-2";
+        }
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
