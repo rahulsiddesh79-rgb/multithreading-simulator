@@ -87,6 +87,10 @@ multithreading-simulator/
 ├── requirements.txt        # Python dependencies (flask)
 ├── run.bat                 # Windows one-click startup script
 ├── templates/
-│   └── index.html          # Flask template with full interactive UI
-└── static/                 # Static assets directory
+│   └── index.html          # Clean HTML5 structure
+└── static/
+    ├── css/
+    │   └── style.css       # Animations, themes & layout styles
+    └── js/
+        └── app.js          # Client-side state machine, SSE consumer & UI engine
 ```
