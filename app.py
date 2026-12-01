@@ -163,9 +163,34 @@ def health():
     return jsonify({"status": "ok", "app": "multithreading-visualizer"})
 
 
+import sys
+import socket
+
+def find_available_port(starting_port=8080, max_attempts=20):
+    for port in range(starting_port, starting_port + max_attempts):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    return starting_port
+
+
 if __name__ == "__main__":
-    print("\n" + "=" * 60)
-    print("  MULTITHREADING VISUALIZER SERVER")
-    print("  Open in your browser: http://127.0.0.1:5000")
-    print("=" * 60 + "\n")
-    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
+    # Check if custom port provided via CLI arg or environment variable
+    custom_port = None
+    if len(sys.argv) > 1 and sys.argv[1].isdigit():
+        custom_port = int(sys.argv[1])
+    elif os.environ.get("PORT") and os.environ.get("PORT").isdigit():
+        custom_port = int(os.environ.get("PORT"))
+
+    port = custom_port if custom_port else find_available_port(8080)
+
+    print("\n" + "=" * 65)
+    print("  THREADSYNC — MULTITHREADING VISUALIZER SERVER")
+    print("=" * 65)
+    print(f"  > Local URL:     http://localhost:{port}")
+    print(f"  > Alternative:   http://127.0.0.1:{port}")
+    print("=" * 65)
+    print("  Press Ctrl+C to stop the server.\n")
+
+    # Bind to 0.0.0.0 so both localhost and 127.0.0.1 connect properly
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
