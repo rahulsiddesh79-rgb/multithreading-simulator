@@ -4,8 +4,11 @@ Streams real-time thread lifecycle and queue events using Server-Sent Events (SS
 """
 
 import os
+import sys
+import math
 import json
 import queue
+import socket
 import threading
 from flask import Flask, render_template, request, Response, jsonify
 from engine import MultithreadingSystem
@@ -74,6 +77,29 @@ def get_presets():
     return jsonify(PRESETS)
 
 
+def _parse_token(token: str):
+    """Parse a string token into int, float, or leave as str if non-numeric."""
+    try:
+        return int(token)
+    except ValueError:
+        try:
+            val = float(token)
+            return val if math.isfinite(val) else token
+        except ValueError:
+            return token
+
+
+def _parse_custom_values(raw):
+    """Parse comma-separated string or list into a list of typed values."""
+    if isinstance(raw, list):
+        tokens = [str(x).strip() for x in raw if str(x).strip()]
+    elif isinstance(raw, str) and raw.strip():
+        tokens = [x.strip() for x in raw.split(",") if x.strip()]
+    else:
+        return None
+    return [_parse_token(t) for t in tokens] if tokens else None
+
+
 @app.route("/api/run", methods=["POST", "GET"])
 def run_simulation():
     """
@@ -100,6 +126,8 @@ def run_simulation():
             source_intervals = [float(x.strip()) for x in intervals_raw.split(",") if x.strip()]
         else:
             source_intervals = None
+
+        custom_values = _parse_custom_values(config.get("custom_values"))
     except (ValueError, TypeError) as err:
         return jsonify({"error": f"Invalid parameter: {err}"}), 400
 
@@ -119,6 +147,7 @@ def run_simulation():
         processing_delay=processing_delay,
         target_throughput=target_throughput,
         target_avg_latency_ms=target_avg_latency_ms,
+        custom_values=custom_values,
         event_callback=event_listener
     )
 

@@ -9,6 +9,7 @@
 // 1. SYSTEM STATE & GLOBAL VARIABLES
 // ----------------------------------------------------------------------------
 let engineMode = 'browser'; // 'backend' (Flask SSE) or 'browser' (Client-side simulation)
+let inputMode = 'auto';   // 'auto' (source * 10 + seq) or 'custom' (user-entered values)
 let isRunning = false;
 let sseEventSource = null;
 let browserSimTimer = null;
@@ -16,6 +17,7 @@ let browserSimTimer = null;
 let simStartTime = 0;
 let expectedTotalItems = 15;
 let processedResults = [];
+let simulationErrors = [];
 let currentQueue = [];
 let activeLockHolder = null;
 let producerStates = {};
@@ -108,8 +110,71 @@ function setEngineMode(mode) {
 }
 
 // ----------------------------------------------------------------------------
-// 5. PRESETS & CONFIG READOUTS
+// 5. PRESETS, CUSTOM INPUT & CONFIG READOUTS
 // ----------------------------------------------------------------------------
+function setInputMode(mode) {
+  inputMode = mode;
+  const autoBtn = document.getElementById('input-mode-auto-btn');
+  const customBtn = document.getElementById('input-mode-custom-btn');
+  const customBox = document.getElementById('custom-input-container');
+  const countBadge = document.getElementById('custom-input-count-badge');
+  const itemsSlider = document.getElementById('input-items');
+
+  if (mode === 'custom') {
+    if (customBtn) customBtn.className = "px-2.5 py-1 rounded font-medium transition-all bg-cyan-600 text-white shadow-sm";
+    if (autoBtn) autoBtn.className = "px-2.5 py-1 rounded font-medium transition-all text-slate-400 hover:text-white";
+    if (customBox) customBox.classList.remove('hidden');
+    if (countBadge) countBadge.classList.remove('hidden');
+    if (itemsSlider) itemsSlider.disabled = true;
+    logTimeline("Switched to Custom Input Values mode.", "sys");
+  } else {
+    if (autoBtn) autoBtn.className = "px-2.5 py-1 rounded font-medium transition-all bg-indigo-600 text-white shadow-sm";
+    if (customBtn) customBtn.className = "px-2.5 py-1 rounded font-medium transition-all text-slate-400 hover:text-white";
+    if (customBox) customBox.classList.add('hidden');
+    if (countBadge) countBadge.classList.add('hidden');
+    if (itemsSlider) itemsSlider.disabled = false;
+    logTimeline("Switched to Auto-Generated input mode.", "sys");
+  }
+  updateConfigReadouts();
+}
+
+function fillSampleCustomInput(kind) {
+  const input = document.getElementById('input-custom-values');
+  if (!input) return;
+  if (kind === 'error') {
+    input.value = "5, 12, abc, 8, 25, xyz, 14";
+  } else {
+    input.value = "4, 9, 12, 15, 22, 30, 7, 18, 25";
+  }
+  if (inputMode !== 'custom') setInputMode('custom');
+  else updateConfigReadouts();
+}
+
+function parseCustomValues() {
+  const el = document.getElementById('input-custom-values');
+  if (!el) return [];
+  const rawTokens = el.value.split(/[\s,]+/).map(t => t.trim()).filter(t => t.length > 0);
+  return rawTokens.map(tok => {
+    const num = Number(tok);
+    return (tok !== '' && Number.isFinite(num)) ? num : tok;
+  });
+}
+
+function getSourceTotals(numSources, itemsPerSource) {
+  const totals = {};
+  if (inputMode === 'custom') {
+    const vals = parseCustomValues();
+    for (let i = 1; i <= numSources; i++) totals[i] = 0;
+    vals.forEach((_, idx) => {
+      const sid = (idx % numSources) + 1;
+      totals[sid]++;
+    });
+  } else {
+    for (let i = 1; i <= numSources; i++) totals[i] = itemsPerSource;
+  }
+  return totals;
+}
+
 function applyPreset(key) {
   const cfg = PRESET_CONFIGS[key];
   if (!cfg) return;
@@ -146,7 +211,14 @@ function updateConfigReadouts() {
   document.getElementById('badge-throughput').textContent = `TARGET: ${parseFloat(tp).toFixed(1)}`;
   document.getElementById('badge-latency').textContent = `TARGET: < ${parseFloat(lat).toFixed(0)} ms`;
 
-  expectedTotalItems = parseInt(s) * parseInt(it);
+  if (inputMode === 'custom') {
+    const customVals = parseCustomValues();
+    expectedTotalItems = customVals.length;
+    const countBadge = document.getElementById('custom-input-count-badge');
+    if (countBadge) countBadge.textContent = `${customVals.length} CUSTOM ITEMS`;
+  } else {
+    expectedTotalItems = parseInt(s) * parseInt(it);
+  }
   document.getElementById('badge-processed-count').textContent = `0 / ${expectedTotalItems} ITEMS`;
 
   document.getElementById('producers-count-badge').textContent = `${s} ACTIVE`;
@@ -161,15 +233,17 @@ function updateConfigReadouts() {
 // ----------------------------------------------------------------------------
 function renderVisualPipeline() {
   const numSources = parseInt(document.getElementById('input-sources').value);
+  const itemsPerSource = parseInt(document.getElementById('input-items').value);
   const numWorkers = parseInt(document.getElementById('input-workers').value);
   const queueMax = parseInt(document.getElementById('input-queue').value);
+  const sourceTotals = getSourceTotals(numSources, itemsPerSource);
 
   // Render Producers
   const prodContainer = document.getElementById('producers-container');
   if (prodContainer) {
     prodContainer.innerHTML = '';
     for (let i = 1; i <= numSources; i++) {
-      const state = producerStates[i] || { status: 'idle', count: 0, total: parseInt(document.getElementById('input-items').value) };
+      const state = producerStates[i] || { status: 'idle', count: 0, total: sourceTotals[i] ?? itemsPerSource };
       prodContainer.innerHTML += `
         <div id="producer-card-${i}" class="bg-slate-950/80 border border-slate-800 rounded-lg p-3 thread-card-transition">
           <div class="flex items-center justify-between text-xs">
@@ -329,6 +403,7 @@ function resetSystemState() {
   if (isRunning) stopSimulation();
 
   processedResults = [];
+  simulationErrors = [];
   currentQueue = [];
   activeLockHolder = null;
   producerStates = {};
@@ -358,7 +433,9 @@ function resetSystemState() {
   document.getElementById('bar-latency').style.width = '0%';
 
   document.getElementById('metric-integrity').innerHTML = `100% <span class="text-xs font-normal text-slate-400 font-sans">valid math (x²)</span>`;
-  document.getElementById('status-integrity').textContent = "PASS";
+  const intStatus = document.getElementById('status-integrity');
+  intStatus.textContent = "PASS";
+  intStatus.className = "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20";
   document.getElementById('metric-errors').textContent = "0";
   document.getElementById('metric-runtime').textContent = "Elapsed: 0.00s";
 
@@ -391,6 +468,16 @@ function startBackendSSE() {
     target_avg_latency_ms: payload.target_avg_latency_ms,
     source_intervals: document.getElementById('input-intervals').value
   });
+
+  if (inputMode === 'custom') {
+    const customVals = parseCustomValues();
+    if (customVals.length === 0) {
+      logTimeline("⚠ Custom Input mode selected, but no values were entered.", "alert");
+      stopSimulation();
+      return;
+    }
+    params.set('custom_values', customVals.join(','));
+  }
 
   sseEventSource = new EventSource(`/api/run?${params.toString()}`);
 
@@ -437,18 +524,50 @@ function startBrowserSimulation() {
     intervals.push(parseFloat(intervalStrings[i]) || 0.10);
   }
 
+  // Build per-source item lists
+  const sourceItemsMap = {};
+  const sourceTotals = {};
+  for (let s = 1; s <= numSources; s++) sourceItemsMap[s] = [];
+
+  if (inputMode === 'custom') {
+    const customVals = parseCustomValues();
+    if (customVals.length === 0) {
+      logTimeline("⚠ Custom Input mode selected, but no values were entered.", "alert");
+      stopSimulation();
+      return;
+    }
+    customVals.forEach((val, idx) => {
+      const sid = (idx % numSources) + 1;
+      sourceItemsMap[sid].push(val);
+    });
+  } else {
+    for (let s = 1; s <= numSources; s++) {
+      for (let seq = 1; seq <= itemsPerSource; seq++) {
+        sourceItemsMap[s].push(s * 10 + seq);
+      }
+    }
+  }
+
+  let totalExpected = 0;
+  for (let s = 1; s <= numSources; s++) {
+    sourceTotals[s] = sourceItemsMap[s].length;
+    totalExpected += sourceItemsMap[s].length;
+  }
+
   handleSimulationEvent({
     type: 'system_start',
     timestamp: 0,
     data: {
       num_sources: numSources,
       items_per_source: itemsPerSource,
-      total_expected: numSources * itemsPerSource,
+      total_expected: totalExpected,
+      source_totals: sourceTotals,
       worker_count: numWorkers,
       queue_size: queueSize,
       processing_delay: processingDelay,
       target_throughput: targetTp,
-      target_avg_latency_ms: targetLat
+      target_avg_latency_ms: targetLat,
+      custom_mode: inputMode === 'custom'
     }
   });
 
@@ -457,25 +576,33 @@ function startBrowserSimulation() {
   const STOP_SIGNAL = '__STOP__';
   let workersActive = numWorkers;
   let producersActive = numSources;
+  let completedCount = 0;
 
   // Start producers
   for (let s = 1; s <= numSources; s++) {
     const sourceId = s;
-    handleSimulationEvent({ type: 'producer_start', timestamp: 0, data: { source_id: sourceId } });
+    const assignedItems = sourceItemsMap[sourceId];
+    handleSimulationEvent({ type: 'producer_start', timestamp: 0, data: { source_id: sourceId, total_items: assignedItems.length } });
 
     let seq = 1;
     function produceStep() {
       if (!isRunning) return;
-      if (seq > itemsPerSource) {
+      if (seq > assignedItems.length) {
         producersActive--;
-        handleSimulationEvent({ type: 'producer_done', timestamp: (performance.now() - simStartTime)/1000, data: { source_id: sourceId } });
+        handleSimulationEvent({ type: 'producer_done', timestamp: (performance.now() - simStartTime)/1000, data: { source_id: sourceId, total_items: assignedItems.length } });
         if (producersActive === 0) {
           handleSimulationEvent({ type: 'all_producers_joined', timestamp: (performance.now() - simStartTime)/1000, data: { queue_size_remaining: simQueue.length } });
+          if (simQueue.length === 0 && !stopSignalsQueued && completedCount >= expectedTotalItems) {
+            stopSignalsQueued = true;
+            handleSimulationEvent({ type: 'sending_stop_signals', timestamp: (performance.now() - simStartTime)/1000, data: { worker_count: numWorkers } });
+            for (let k = 0; k < numWorkers; k++) simQueue.push(STOP_SIGNAL);
+          }
         }
         return;
       }
 
       const currentSeq = seq;
+      const currentVal = assignedItems[currentSeq - 1];
       handleSimulationEvent({
         type: 'producer_waiting',
         timestamp: (performance.now() - simStartTime)/1000,
@@ -487,7 +614,7 @@ function startBrowserSimulation() {
         const item = {
           source: sourceId,
           sequence: currentSeq,
-          value: sourceId * 10 + currentSeq,
+          value: currentVal,
           created_at: performance.now()
         };
 
@@ -562,6 +689,26 @@ function startBrowserSimulation() {
         setTimeout(() => {
           if (!isRunning) return;
           const finished = performance.now();
+
+          if (typeof item.value !== 'number' || !Number.isFinite(item.value)) {
+            const errMsg = `Source ${item.source}, item ${item.sequence}: Input '${item.value}' must be numeric`;
+            completedCount++;
+            handleSimulationEvent({
+              type: 'worker_error',
+              timestamp: (performance.now() - simStartTime)/1000,
+              data: { worker_id: workerId, worker_name: workerName, error: errMsg }
+            });
+
+            if (producersActive === 0 && simQueue.length === 0 && !stopSignalsQueued && completedCount >= expectedTotalItems) {
+              stopSignalsQueued = true;
+              handleSimulationEvent({ type: 'sending_stop_signals', timestamp: (performance.now() - simStartTime)/1000, data: { worker_count: numWorkers } });
+              for (let k = 0; k < numWorkers; k++) simQueue.push(STOP_SIGNAL);
+            }
+
+            setTimeout(workerLoop, 10);
+            return;
+          }
+
           const output = item.value * item.value;
           const row = {
             source: item.source,
@@ -578,13 +725,14 @@ function startBrowserSimulation() {
           
           setTimeout(() => {
             handleSimulationEvent({ type: 'lock_released', timestamp: (performance.now() - simStartTime)/1000, data: { worker_id: workerId, worker_name: workerName } });
+            completedCount++;
             handleSimulationEvent({
               type: 'worker_item_finished',
               timestamp: (performance.now() - simStartTime)/1000,
               data: { worker_id: workerId, worker_name: workerName, row: row, total_results: processedResults.length + 1 }
             });
 
-            if (producersActive === 0 && simQueue.length === 0 && !stopSignalsQueued && (processedResults.length + 1 >= expectedTotalItems)) {
+            if (producersActive === 0 && simQueue.length === 0 && !stopSignalsQueued && completedCount >= expectedTotalItems) {
               stopSignalsQueued = true;
               handleSimulationEvent({ type: 'sending_stop_signals', timestamp: (performance.now() - simStartTime)/1000, data: { worker_count: numWorkers } });
               for (let k = 0; k < numWorkers; k++) {
@@ -618,7 +766,7 @@ function startBrowserSimulation() {
       items_per_source: itemsPerSource,
       expected_count: expectedTotalItems,
       processed: count,
-      errors_count: 0,
+      errors_count: simulationErrors.length,
       seconds: elapsed,
       throughput: tp,
       target_throughput: targetTp,
@@ -627,7 +775,7 @@ function startBrowserSimulation() {
       latency_ms: avgLat,
       target_avg_latency_ms: targetLat,
       latency_pass: avgLat <= targetLat,
-      integrity: count === expectedTotalItems
+      integrity: count === expectedTotalItems && simulationErrors.length === 0
     };
 
     handleSimulationEvent({
@@ -655,7 +803,11 @@ function handleSimulationEvent(event) {
       break;
 
     case 'producer_start':
-      producerStates[d.source_id] = { status: 'running', count: 0, total: parseInt(document.getElementById('input-items').value) };
+      producerStates[d.source_id] = {
+        status: 'running',
+        count: 0,
+        total: d.total_items !== undefined ? d.total_items : parseInt(document.getElementById('input-items').value)
+      };
       updateProducerUI(d.source_id, 'ACTIVE', 0, 'Ready');
       logTimeline(`[Source-${d.source_id}] Thread started.`, "prod");
       break;
@@ -677,7 +829,8 @@ function handleSimulationEvent(event) {
       break;
 
     case 'producer_done':
-      updateProducerUI(d.source_id, 'FINISHED', parseInt(document.getElementById('input-items').value), 'All items generated');
+      const doneTotal = producerStates[d.source_id]?.total ?? parseInt(document.getElementById('input-items').value);
+      updateProducerUI(d.source_id, 'FINISHED', doneTotal, 'All items generated');
       logTimeline(`✓ [Source-${d.source_id}] Finished generating items. Joining thread.`, "prod");
       break;
 
@@ -720,6 +873,15 @@ function handleSimulationEvent(event) {
       logTimeline(`[${d.worker_name}] Completed item S${d.row.source}:#${d.row.sequence} -> ${d.row.input}² = ${d.row.output} (Latency: ${d.row.latency_ms.toFixed(1)}ms)`, "work");
       break;
 
+    case 'worker_error':
+      simulationErrors.push(d.error);
+      updateWorkerUI(d.worker_id, 'WAITING', 'Handled error', workerStates[d.worker_id]?.count || 0);
+      document.getElementById('metric-errors').textContent = simulationErrors.length;
+      document.getElementById('status-integrity').textContent = "FAIL";
+      document.getElementById('status-integrity').className = "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30";
+      logTimeline(`⚠ [${d.worker_name}] Exception caught safely: ${d.error}`, "alert");
+      break;
+
     case 'worker_stop_signal':
       updateWorkerUI(d.worker_id, 'TERMINATED', 'Poison pill received', workerStates[d.worker_id]?.count || 0);
       logTimeline(`[${d.worker_name}] Received stop_signal (Poison Pill). Exiting gracefully.`, "term");
@@ -748,8 +910,8 @@ function updateProducerUI(id, status, count, detail) {
   sq.textContent = count;
   dt.textContent = detail;
 
-  const total = parseInt(document.getElementById('input-items').value);
-  const pct = Math.min(100, Math.round((count / total) * 100));
+  const total = producerStates[id]?.total ?? parseInt(document.getElementById('input-items').value);
+  const pct = total > 0 ? Math.min(100, Math.round((count / total) * 100)) : 100;
   pr.style.width = `${pct}%`;
 
   if (status.includes('BLOCKED')) {
@@ -895,7 +1057,11 @@ function finalizeMetricsUI(m) {
     ? "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
     : "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30";
 
-  document.getElementById('status-integrity').textContent = m.integrity ? "PASS" : "FAIL";
+  const intStatus = document.getElementById('status-integrity');
+  intStatus.textContent = m.integrity ? "PASS" : "FAIL";
+  intStatus.className = m.integrity
+    ? "text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+    : "text-xs font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30";
   document.getElementById('metric-errors').textContent = m.errors_count;
   document.getElementById('metric-runtime').textContent = `Elapsed: ${m.seconds.toFixed(2)}s`;
 }

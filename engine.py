@@ -22,12 +22,14 @@ class MultithreadingSystem:
         processing_delay: float = 0.10,
         target_throughput: float = 10.0,
         target_avg_latency_ms: float = 500.0,
+        custom_values: Optional[List[Any]] = None,
         event_callback: Optional[Callable[[Dict[str, Any]], None]] = None
     ):
         self.num_sources = max(1, num_sources)
         self.items_per_source = max(1, items_per_source)
         self.worker_count = max(1, worker_count)
         self.queue_size = max(1, queue_size)
+        self.custom_values = custom_values if (custom_values and len(custom_values) > 0) else None
         
         default_intervals = [0.05, 0.08, 0.10]
         if source_intervals and len(source_intervals) >= self.num_sources:
@@ -72,23 +74,50 @@ class MultithreadingSystem:
         self.results.clear()
         self.errors.clear()
 
+        # Build per-source item lists and expected value map
+        source_items_map: Dict[int, List[Any]] = {
+            source_id: [] for source_id in range(1, self.num_sources + 1)
+        }
+        expected_value_map: Dict[tuple, Any] = {}
+
+        if self.custom_values is not None:
+            for idx, val in enumerate(self.custom_values):
+                source_id = (idx % self.num_sources) + 1
+                sequence = len(source_items_map[source_id]) + 1
+                source_items_map[source_id].append(val)
+                expected_value_map[(source_id, sequence)] = val
+            total_expected = len(self.custom_values)
+        else:
+            for source_id in range(1, self.num_sources + 1):
+                for sequence in range(1, self.items_per_source + 1):
+                    val = source_id * 10 + sequence
+                    source_items_map[source_id].append(val)
+                    expected_value_map[(source_id, sequence)] = val
+            total_expected = self.num_sources * self.items_per_source
+
         self._emit("system_start", {
             "num_sources": self.num_sources,
             "items_per_source": self.items_per_source,
-            "total_expected": self.num_sources * self.items_per_source,
+            "total_expected": total_expected,
+            "source_totals": {sid: len(items) for sid, items in source_items_map.items()},
             "worker_count": self.worker_count,
             "queue_size": self.queue_size,
             "source_intervals": self.source_intervals,
             "processing_delay": self.processing_delay,
             "target_throughput": self.target_throughput,
-            "target_avg_latency_ms": self.target_avg_latency_ms
+            "target_avg_latency_ms": self.target_avg_latency_ms,
+            "custom_mode": self.custom_values is not None
         })
 
         def producer(source_id: int):
-            self._emit("producer_start", {"source_id": source_id})
+            assigned_values = source_items_map[source_id]
+            self._emit("producer_start", {
+                "source_id": source_id,
+                "total_items": len(assigned_values)
+            })
             interval = self.source_intervals[source_id - 1]
 
-            for sequence in range(1, self.items_per_source + 1):
+            for sequence, val in enumerate(assigned_values, start=1):
                 # Simulate generation cadence
                 self._emit("producer_waiting", {
                     "source_id": source_id,
@@ -100,7 +129,7 @@ class MultithreadingSystem:
                 item = {
                     "source": source_id,
                     "sequence": sequence,
-                    "value": source_id * 10 + sequence,
+                    "value": val,
                     "created_at": time.perf_counter()
                 }
 
@@ -271,11 +300,7 @@ class MultithreadingSystem:
 
         count = len(self.results)
 
-        expected = {
-            (source_id, sequence)
-            for source_id in range(1, self.num_sources + 1)
-            for sequence in range(1, self.items_per_source + 1)
-        }
+        expected = set(expected_value_map.keys())
 
         actual = {
             (row["source"], row["sequence"])
@@ -283,7 +308,7 @@ class MultithreadingSystem:
         }
 
         correct = all(
-            row["input"] == (row["source"] * 10 + row["sequence"])
+            row["input"] == expected_value_map.get((row["source"], row["sequence"]))
             and row["output"] == row["input"] ** 2
             for row in self.results
         )
